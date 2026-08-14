@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Horcrux Hunt: Token Wars -- Lambda turn-runner + DynamoDB tables.
+  Streamlit calls the Lambda function synchronously per game; Bedrock and
+  DynamoDB access is granted via the execution role below.
+  This template provisions real, billable (pay-per-request) AWS resources.
+  Review before deploying -- see infra/deploy.sh.
+
+Parameters:
+  TablePrefix:
+    Type: String
+    Default: horcrux
+  FunctionName:
+    Type: String
+    Default: horcrux-turn-runner
+
+Globals:
+  Function:
+    Timeout: 120
+    MemorySize: 512
+    Runtime: python3.12
+
+Resources:
+  GameStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${TablePrefix}_game_state"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: game_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: game_id
+          KeyType: HASH
+
+  TokenMetricsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${TablePrefix}_token_metrics"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: game_id
+          AttributeType: S
+        - AttributeName: seq
+          AttributeType: N
+      KeySchema:
+        - AttributeName: game_id
+          KeyType: HASH
+        - AttributeName: seq
+          KeyType: RANGE
+
+  RunsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${TablePrefix}_runs"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: run_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: run_id
+          KeyType: HASH
+
+  TurnRunnerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Ref FunctionName
+      Handler: horcrux.lambda_handler.handler
+      CodeUri: ../src/
+      Environment:
+        Variables:
+          HORCRUX_TABLE_PREFIX: !Ref TablePrefix
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Sub "${TablePrefix}_game_state"
+        - DynamoDBCrudPolicy:
+            TableName: !Sub "${TablePrefix}_token_metrics"
+        - DynamoDBCrudPolicy:
+            TableName: !Sub "${TablePrefix}_runs"
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+              Resource: "*"
+
+Outputs:
+  FunctionArn:
+    Value: !GetAtt TurnRunnerFunction.Arn
+  FunctionName:
+    Value: !Ref TurnRunnerFunction
