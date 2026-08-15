@@ -18,7 +18,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from horcrux import config, metrics_store, pricing  # noqa: E402
+from horcrux import config, metrics_store  # noqa: E402
 from horcrux.config import PATTERN_DESCRIPTIONS, PatternFlags  # noqa: E402
 from horcrux.game_state import ensure_tables_exist  # noqa: E402
 from horcrux.orchestrator import run_game  # noqa: E402
@@ -90,12 +90,18 @@ with st.sidebar:
     st.divider()
     st.subheader("Game settings")
     max_turns = st.slider("Max turns", min_value=3, max_value=20, value=config.DEFAULT_MAX_TURNS)
+    def _reroll_seed():
+        # Widget-bound session_state keys can only be changed via a
+        # callback (which runs before the widget re-renders) -- assigning
+        # to st.session_state.seed after the widget has rendered raises
+        # StreamlitAPIException.
+        st.session_state.seed = random.randint(1, 1_000_000)
+
     col_a, col_b = st.columns([2, 1])
     with col_a:
         st.number_input("Seed (same seed = same Horcrux layout, for fair comparisons)", key="seed", step=1)
     with col_b:
-        if st.button("🎲 Reroll"):
-            st.session_state.seed = random.randint(1, 1_000_000)
+        st.button("🎲 Reroll", on_click=_reroll_seed)
 
     st.divider()
     st.caption(
@@ -116,8 +122,8 @@ st.caption(
     "watch the real token/cost numbers move."
 )
 
-tab_naive, tab_optimize, tab_dashboard, tab_map = st.tabs(
-    ["1) Naive Mode", "2) Optimize", "3) Dashboard", "How this maps to the talk"]
+tab_naive, tab_optimize, tab_dashboard = st.tabs(
+    ["1) Naive Mode", "2) Optimize", "3) Dashboard"]
 )
 
 # ---------------------------------------------------------------------------
@@ -166,14 +172,6 @@ with tab_naive:
         "history** every turn, get **verbose prompts and all 6 tools with long "
         "docstrings** regardless of relevance, no caching, no pruning, no "
         "heuristics. This is the expensive baseline from the slide deck."
-    )
-    est = pricing.estimate_game_cost(
-        num_agents=2, turns=max_turns, avg_context_tokens=3000, model_id=config.MODEL_SONNET, queries_per_day=250
-    )
-    st.info(
-        f"Rough pre-run estimate for a {max_turns}-turn naive game: "
-        f"~{est['input_tokens']:,} input tokens, ~${est['cost_per_game']:.2f}. "
-        "Actual numbers below come from real Bedrock responses."
     )
     confirm_naive = st.checkbox("I understand this makes real Bedrock API calls that incur real (small) AWS cost.", key="confirm_naive")
     if st.button("▶ Run naive game", disabled=not confirm_naive, type="primary"):
@@ -296,35 +294,3 @@ with tab_dashboard:
             for r in runs
         ]
         st.dataframe(table_rows, use_container_width=True)
-
-# ---------------------------------------------------------------------------
-# Tab 4: mapping back to the talk
-# ---------------------------------------------------------------------------
-
-with tab_map:
-    st.subheader("Where each toggle comes from")
-    st.markdown(
-        """
-This app is a working build of **Horcrux Hunt**, the game from Anannya Roy
-Chowdhury's *AI Cost Optimization [Tokenomics]* talk and her blog post
-["My Multi-Agent AI Cost $1,847 in One Weekend"](https://dev.to/royanannya/my-multi-agent-ai-cost-1847-in-one-weekend-heres-the-fix-that-cut-it-82-3mi4).
-
-| Toggle in this app | Source |
-|---|---|
-| Tiered Model Routing | Slide Pattern 1 / blog Fix 3 |
-| Constraint Pruning | Blog Fix 1 -- "Bound the Problem" |
-| Selective Context Passing | Slide Pattern 2 |
-| Bayesian Belief Map + Shared Scratchpad | Blog Fix 2 + Slide Pattern 3 |
-| Heuristic Decision Trees | Blog Fix 3 -- "Skip the LLM Call" |
-| Token-Aware Prompting | Slide Pattern 4 |
-| Bedrock Prompt Caching | Slide Pattern 5 |
-| Kill Switches & Guardrails | Slide Pattern 6 |
-| Semantic Compression | Slide's advanced pattern |
-| Dynamic Tool Injection | Slide's advanced pattern |
-
-The naive baseline mirrors the blog's numbers: full context replay, always
-the biggest model, verbose tool schemas, no caching. Every number this app
-shows you afterwards is a real Bedrock `usage` value, not a re-creation of
-the blog's own measured numbers.
-"""
-    )
