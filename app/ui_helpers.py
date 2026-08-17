@@ -91,3 +91,60 @@ def runs_trend_chart(runs: List[dict]) -> go.Figure:
     fig.add_bar(name="Cost (USD)", x=df["label"], y=df["total_cost_usd"].astype(float), marker_color="#f39c12")
     fig.update_layout(template="plotly_dark", height=420, title="Cost per run, in order played", xaxis_tickangle=-30)
     return fig
+
+
+def spectator_board_df(state) -> pd.DataFrame:
+    """God's-eye view of the board for spectators -- the agents never see
+    this; it's built purely from live GameState (real Horcrux positions,
+    decoys, destroyed flags, cooldowns), not from any LLM output.
+
+    `state` is a horcrux.game_state.GameState instance.
+    """
+    # locations Harry acted on this turn (most recent entries in the log)
+    last_turn = state.turn
+    harry_here = {
+        l.get("location")
+        for l in state.log
+        if l.get("actor") == "harry" and l.get("turn") == last_turn and l.get("location")
+    }
+
+    rows = []
+    for loc in _ordered_locations(state):
+        live_horcruxes = [
+            h for h, l in state.horcrux_locations.items() if l == loc and not state.destroyed.get(h)
+        ]
+        dead_here = [
+            h for h, l in state.horcrux_locations.items() if l == loc and state.destroyed.get(h)
+        ]
+        markers = []
+        if live_horcruxes:
+            markers.append(f"🔮 x{len(live_horcruxes)}")
+        if dead_here:
+            markers.append(f"💥 x{len(dead_here)}")
+        if state.decoys.get(loc):
+            markers.append("🎭 decoy")
+        if state.cooldowns.get(loc, 0) > 0:
+            markers.append(f"❄️ cd{int(state.cooldowns[loc])}")
+        if loc in harry_here:
+            markers.append("🔦 Harry here")
+        rows.append(
+            {
+                "Location": loc,
+                "Contents": " ".join(markers) if markers else "—",
+                "Horcruxes (real)": ", ".join(live_horcruxes) if live_horcruxes else "",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _ordered_locations(state) -> list:
+    # stable, readable order: locations that currently hold a live Horcrux
+    # first, then the rest alphabetically.
+    all_locs = sorted(set(state.horcrux_locations.values()) | set(state.cooldowns.keys()))
+    with_horcrux = [
+        loc
+        for loc in all_locs
+        if any(l == loc and not state.destroyed.get(h) for h, l in state.horcrux_locations.items())
+    ]
+    rest = [loc for loc in all_locs if loc not in with_horcrux]
+    return with_horcrux + rest

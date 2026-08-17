@@ -132,6 +132,9 @@ tab_naive, tab_optimize, tab_dashboard = st.tabs(
 
 
 def _run_with_live_log(mode_label: str, patterns: PatternFlags, max_turns: int, seed: int):
+    st.markdown("##### 👁️ Spectator board (the agents cannot see this)")
+    board_ph = st.empty()
+    st.markdown("##### 📜 Live moves")
     log_ph = st.empty()
     lines = []
 
@@ -146,6 +149,9 @@ def _run_with_live_log(mode_label: str, patterns: PatternFlags, max_turns: int, 
             chunk.append(f"- 🐍 Voldemort: `{v['action']}` -- {v['narration'][:220]}")
         lines.append("\n".join(chunk))
         log_ph.markdown("\n\n".join(lines[-8:]))
+        state = update.get("state")
+        if state is not None:
+            board_ph.dataframe(ui.spectator_board_df(state), use_container_width=True, hide_index=True)
 
     with st.spinner(f"Playing {mode_label} game against Bedrock..."):
         result = run_game(mode_label=mode_label, patterns=patterns, max_turns=max_turns, seed=seed, progress_cb=progress_cb)
