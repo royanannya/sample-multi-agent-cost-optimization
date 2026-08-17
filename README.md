@@ -1,7 +1,7 @@
 # Horcrux Hunt: Token Wars
 
-A playable build of the **Horcrux Hunt** game from Anannya Roy Chowdhury's
-*AI Cost Optimization [Tokenomics]* talk and her blog post
+A playable build of the **Horcrux Hunt** game from my
+*AI Cost Optimization [Tokenomics]* talk and blog post
 ["My Multi-Agent AI Cost $1,847 in One Weekend"](https://dev.to/royanannya/my-multi-agent-ai-cost-1847-in-one-weekend-heres-the-fix-that-cut-it-82-3mi4).
 
 Harry (hunting Horcruxes) and Voldemort (protecting them) are two real
