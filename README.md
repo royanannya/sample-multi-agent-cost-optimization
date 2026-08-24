@@ -1,8 +1,8 @@
-# Horcrux Hunt: Token Wars
+# Horcrux Hunt: Agent Wars
 
 A playable build of the **Horcrux Hunt** game from my
-*AI Cost Optimization [Tokenomics]* talk and blog post
-["My Multi-Agent AI Cost $1,847 in One Weekend"](https://dev.to/royanannya/my-multi-agent-ai-cost-1847-in-one-weekend-heres-the-fix-that-cut-it-82-3mi4).
+*AI Cost and Memory Optimization [Tokenomics]* talk and blog post
+["My Multi-Agent AI Cost $1,847 in One Weekend"](https://dev.to/royanannya/my-multi-agent-ai-cost-1847-in-one-weekend-heres-the-fix-that-cut-it-82-3mi4) and ["Your Agent Doesn't Have a Reasoning Problem, It Has a Memory Problem"]([https://dev.to/royanannya/my-multi-agent-ai-cost-1847-in-one-weekend-heres-the-fix-that-cut-it-82-3mi4](https://dev.to/royanannya/your-agent-doesnt-have-a-reasoning-problem-it-has-a-memory-problem-49me)) .
 
 Harry (hunting Horcruxes) and Voldemort (protecting them) are two real
 Amazon Bedrock agents, built with the **Strands SDK**, playing across 15
