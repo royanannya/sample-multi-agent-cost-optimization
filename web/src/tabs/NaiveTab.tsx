@@ -49,13 +49,16 @@ export default function NaiveTab({ maxTurns, seed, onResult }: Props) {
 
       {state.error && <div className="alert error">{state.error}</div>}
 
+      {/* Spectator board updates live; the turn-by-turn moves are held back
+          and shown in one shot once the game finishes. */}
       {(state.running || state.result) && (
         <>
           <div className="spacer" />
           <SpectatorBoard rows={state.board} />
-          <LiveLog turns={state.turns} />
         </>
       )}
+
+      {state.result && <LiveLog turns={state.turns} />}
 
       {state.result && (
         <>
