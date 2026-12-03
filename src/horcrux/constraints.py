@@ -15,34 +15,31 @@ from . import config
 from .game_state import GameState
 
 
+LOCATION_TOOLS = ("search", "destroy", "dumbledore", "neville")
+
+
 def valid_locations_for_harry(state: GameState) -> List[str]:
-    """Locations Harry can still meaningfully act on: not exhausted, and
-    holding an undestroyed Horcrux (or unexplored) at any cooldown state of
-    zero."""
-    valid = []
-    for loc in config.LOCATIONS:
-        if state.cooldowns.get(loc, 0) > 0:
-            continue
-        if state.usage_count.get(loc, 0) >= config.MAX_USES_PER_LOCATION:
-            continue
-        valid.append(loc)
-    return valid
+    """Every location is always a legal target; the rules restrict tools, not places."""
+    return list(config.LOCATIONS)
 
 
 def valid_actions_for_harry(state: GameState) -> List[dict]:
-    """Returns a pruned list of {action, location} dicts -- the *only*
-    options an optimized Harry agent is shown. Naive mode ignores this and
-    shows all 90 raw combinations instead."""
-    locations = valid_locations_for_harry(state)
-    actions = []
-    for loc in locations:
-        actions.append({"action": "search", "location": loc})
-        if state.horcruxes_at(loc):
-            actions.append({"action": "attack", "location": loc})
-    if state.ally_charges > 0:
-        for loc in locations[:3]:
-            actions.append({"action": "use_ally", "location": loc})
-    actions.append({"action": "retreat", "location": None})
+    """Every action that is legal for Harry right now -- the same set the tools
+    accept in every mode. Pruning removes only what the rules forbid: tools on
+    cooldown, and tools that cost an action once the action budget is spent.
+    Naive mode skips this and leaves the model to work it out from the rules."""
+    def usable(tool: str) -> bool:
+        if state.harry_cooldowns.get(tool, 0) > 0:
+            return False
+        return tool in config.HARRY_FREE_TOOLS or state.harry_budget > 0
+
+    actions: List[dict] = []
+    for tool in LOCATION_TOOLS:
+        if usable(tool):
+            actions.extend({"action": tool, "location": loc} for loc in valid_locations_for_harry(state))
+    for tool in ("hermione", "ron"):
+        if usable(tool):
+            actions.append({"action": tool, "location": None})
     return actions
 
 
@@ -53,8 +50,3 @@ def all_raw_actions() -> List[dict]:
         for act in config.HARRY_ACTIONS:
             actions.append({"action": act, "location": loc})
     return actions
-
-
-def valid_relocation_targets(state: GameState, horcrux: str) -> List[str]:
-    current = state.horcrux_locations.get(horcrux)
-    return [loc for loc in config.LOCATIONS if loc != current]

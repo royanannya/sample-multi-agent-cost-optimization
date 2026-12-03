@@ -16,24 +16,36 @@ Every number in the UI comes from a real `usage` block returned by Bedrock
 ## Architecture
 
 ```
-Streamlit UI  →  orchestrator.run_game()  →  Strands Agent  →  Amazon Bedrock
-                        │                                         (Claude Sonnet/Haiku,
-                        ├─→ DynamoDB (game state, scratchpad,       Amazon Nova Lite)
-                        │              per-call token metrics,
-                        │              run summaries for the
-                        │              dashboard)
-                        │
-                        └─→ same code path also runs inside
-                            AWS Lambda (infra/template.yaml)
-                            for a fully serverless deployment
+React UI (web/)  →  FastAPI (api/server.py)  →  orchestrator.run_game()  →  Strands Agent  →  Amazon Bedrock
+   Vite + TS          /api/* + SSE streaming          │                                         (Claude Sonnet/Haiku,
+                                                       ├─→ DynamoDB (game state, scratchpad,       Amazon Nova Lite)
+                                                       │              per-call token metrics,
+                                                       │              run summaries for the
+                                                       │              dashboard)
+                                                       │
+                                                       └─→ same code path also runs inside
+                                                           AWS Lambda (infra/template.yaml)
+                                                           for a fully serverless deployment
 ```
+
+The React single-page app talks to a thin FastAPI wrapper, which drives the
+**exact same** `orchestrator.run_game()` the old Streamlit console used. Game
+turns stream to the browser live over Server-Sent Events, so the spectator
+board and move log update turn-by-turn as real Bedrock calls return. Every
+number is still a real Bedrock `usage` block -- nothing is estimated.
+
+> The original Streamlit console is kept as a fallback (`make run`); it runs
+> the same orchestrator in-process.
 
 * **Bedrock** -- Claude Sonnet 4.5 (naive baseline + strategic decisions),
   Claude Haiku 4.5 (tactical decisions), Amazon Nova Lite (intent
   classification), via cross-region inference profiles.
 * **Strands SDK** -- `Agent` + `@tool` for Harry's and Voldemort's actions
-  (`search`, `attack`, `use_ally`, `investigate`, `fortify`, `retreat` /
-  `relocate`, `plant_decoy`, `corrupt_belief`, `reinforce`, `wait`).
+  (`search`, `destroy`, `dumbledore`, `hermione`, `ron`, `neville` /
+  `relocate`, `protect`,
+  `deploy_decoy`, `snape`, `bellatrix`, `draco`, `lucius`). Rules: Harry has
+  2 actions a turn, Voldemort 2 on even turns and 1 on odd; limits and
+  cooldowns live in `src/horcrux/config.py`.
 * **DynamoDB** -- `horcrux_game_state`, `horcrux_token_metrics`,
   `horcrux_runs` (pay-per-request, no idle cost).
 * **Lambda** -- `horcrux.lambda_handler.handler`, deployable via the SAM
@@ -59,12 +71,29 @@ Streamlit UI  →  orchestrator.run_game()  →  Strands Agent  →  Amazon Bedr
 ## Quick start
 
 ```bash
-make setup      # creates a venv, installs requirements.txt
-make tables     # creates the 3 DynamoDB tables (idempotent, pay-per-request)
-make run        # streamlit run app/streamlit_app.py
+make setup        # creates a venv, installs requirements.txt (now incl. FastAPI + uvicorn)
+make tables       # creates the 3 DynamoDB tables (idempotent, pay-per-request)
+make web-install  # one-time: npm install inside web/
 ```
 
-Then open `http://localhost:8501`.
+The React UI runs as two processes -- the API and the frontend -- so start
+each in its own terminal:
+
+```bash
+make api          # FastAPI on http://localhost:8000
+make web          # Vite dev server on http://localhost:5173
+```
+
+Then open `http://localhost:5173`. The Vite dev server proxies `/api/*` to
+the FastAPI backend, so the browser only ever talks to one origin.
+
+> Prefer the old console? `make run` still launches the Streamlit app on
+> `http://localhost:8501` against the same orchestrator.
+
+### Node requirement
+
+The React frontend needs Node.js 18+ and npm (for `make web-install` /
+`make web`).
 
 ### Requirements
 
@@ -107,7 +136,7 @@ AWS resources. Review `infra/template.yaml` before running it.
 make test
 ```
 
-Covers the pure-logic modules (belief map, constraint pruning, heuristics,
+Covers the pure-logic modules (belief map, constraint pruning, game rules,
 guardrails, pricing math) -- no AWS calls, runs offline.
 
 ## Project layout
@@ -120,7 +149,7 @@ src/horcrux/
   constraints.py      valid-action pruning (blog Fix 1)
   heuristics.py        Voldemort's rule-based decision tree (blog Fix 3)
   compression.py       sliding window + progressive summarization
-  guardrails.py         kill switches / loop detection (Pattern 6)
+  guardrails.py         kill switches / cost ceiling (Pattern 6)
   model_router.py        tiered model routing (Pattern 1)
   prompts.py               naive vs. token-aware system prompts (Pattern 4)
   tools.py                  Strands @tool functions for both agents
@@ -128,9 +157,17 @@ src/horcrux/
   pricing.py                   token counts -> USD
   orchestrator.py               wires it all together, makes the real Bedrock calls
   lambda_handler.py              AWS Lambda entry point
+api/
+  server.py           FastAPI wrapper: /api/* JSON + SSE game streaming
 app/
-  streamlit_app.py    the UI
+  streamlit_app.py    legacy Streamlit UI (fallback)
   ui_helpers.py         chart builders
+web/
+  src/                React + TypeScript single-page app
+    api.ts              fetch + SSE client for the FastAPI backend
+    charts.tsx          Plotly charts (mirror ui_helpers.py)
+    tabs/               Naive / Optimize / Dashboard screens
+    components/         sidebar, spectator board, live log, metrics
 infra/
   template.yaml       SAM template (Lambda + DynamoDB + IAM)
   deploy.sh             deploy script

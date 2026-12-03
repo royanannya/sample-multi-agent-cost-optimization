@@ -16,6 +16,10 @@ from . import config
 POSITIVE_MULTIPLIER = 3.0
 NEGATIVE_MULTIPLIER = 0.1
 DECOY_MULTIPLIER = 0.4
+# Share of belief that flows back toward uniform each turn. Voldemort can move
+# Horcruxes, so "I searched there and it was empty" goes stale; without this,
+# a Horcrux relocated into a cleared location is never looked for again.
+DRIFT_PER_TURN = 0.05
 
 
 class BeliefMap:
@@ -40,6 +44,19 @@ class BeliefMap:
             self.beliefs[location] *= DECOY_MULTIPLIER
         self._normalize()
 
+    def drift(self, rate: float = DRIFT_PER_TURN) -> None:
+        """Blend the distribution toward uniform by `rate` (0 = no change)."""
+        n = len(self.beliefs)
+        if n and rate > 0:
+            self.beliefs = {loc: (1 - rate) * p + rate / n for loc, p in self.beliefs.items()}
+
+    def boost(self, locations: List[str], multiplier: float = POSITIVE_MULTIPLIER) -> None:
+        """Scale belief at several locations at once (e.g. a positive cluster scan)."""
+        for loc in locations:
+            if loc in self.beliefs:
+                self.beliefs[loc] *= multiplier
+        self._normalize()
+
     def _normalize(self) -> None:
         total = sum(self.beliefs.values())
         if total <= 0:
@@ -52,9 +69,7 @@ class BeliefMap:
         return sorted(self.beliefs.items(), key=lambda x: -x[1])[:n]
 
     def entropy(self) -> float:
-        """Shannon entropy of the belief distribution -- used by the
-        heuristic decision tree to decide if Voldemort's move is 'obvious'
-        (low entropy => Harry is confident) or genuinely uncertain."""
+        """Shannon entropy of the belief distribution (low => Harry is confident)."""
         import math
 
         h = 0.0

@@ -56,17 +56,31 @@ class GameState:
     horcrux_locations: Dict[str, str] = field(default_factory=dict)
     destroyed: Dict[str, bool] = field(default_factory=dict)
     decoys: Dict[str, bool] = field(default_factory=dict)
-    cooldowns: Dict[str, int] = field(default_factory=dict)
-    usage_count: Dict[str, int] = field(default_factory=dict)
+    # Voldemort's board pieces
+    decoys: Dict[str, int] = field(default_factory=dict)          # location -> active decoy count
+    total_decoys_deployed: int = 0
+    protected: List[str] = field(default_factory=list)            # blocks destruction during Harry's next phase
+    curses: Dict[str, int] = field(default_factory=dict)          # location -> turn the curse expires on
+    total_relocations: int = 0
+    total_protects: int = 0
+    relocated: List[str] = field(default_factory=list)            # each Horcrux may be moved once
+    relocation_log: List[Dict[str, Any]] = field(default_factory=list)  # {turn, horcrux, source, target}
+    # Turn budgets, cooldowns and tool usage
+    harry_budget: int = config.HARRY_ACTION_BUDGET
+    voldemort_budget: int = config.VOLDEMORT_ACTION_BUDGET_ODD
+    harry_cooldowns: Dict[str, int] = field(default_factory=dict)
+    voldemort_cooldowns: Dict[str, int] = field(default_factory=dict)
+    voldemort_tool_usage: Dict[str, int] = field(default_factory=dict)
+    invalid_this_turn: Dict[str, int] = field(default_factory=dict)  # agent -> invalid calls this turn
     signals: List[Dict[str, Any]] = field(default_factory=list)
     belief: Dict[str, float] = field(default_factory=dict)
-    ally_charges: int = config.DEFAULT_ALLY_CHARGES
     harry_history: List[Dict[str, str]] = field(default_factory=list)
     voldemort_history: List[Dict[str, str]] = field(default_factory=list)
     scratchpad: Dict[str, Any] = field(default_factory=dict)
     corrupted_beliefs: Dict[str, float] = field(default_factory=dict)
     log: List[Dict[str, Any]] = field(default_factory=list)
     abort_reason: Optional[str] = None
+    required_kills: int = 0  # Horcruxes Harry must destroy to win; 0 = all of them
     created_at: float = field(default_factory=time.time)
 
     # -- construction ------------------------------------------------------
@@ -74,13 +88,14 @@ class GameState:
     @classmethod
     def new_game(cls, mode_label: str, max_turns: int = config.DEFAULT_MAX_TURNS, seed: Optional[int] = None) -> "GameState":
         rng = random.Random(seed)
-        locations = list(config.LOCATIONS)
         horcruxes = list(config.HORCRUX_NAMES)
-        rng.shuffle(locations)
-        horcrux_locations = {h: locations[i % len(locations)] for i, h in enumerate(horcruxes)}
+        # Random placement, at most MAX_HORCRUXES_PER_LOCATION per location.
+        horcrux_locations: Dict[str, str] = {}
+        for h in horcruxes:
+            counts = {loc: list(horcrux_locations.values()).count(loc) for loc in config.LOCATIONS}
+            eligible = [loc for loc in config.LOCATIONS if counts[loc] < config.MAX_HORCRUXES_PER_LOCATION]
+            horcrux_locations[h] = rng.choice(eligible)
         destroyed = {h: False for h in horcruxes}
-        cooldowns = {loc: 0 for loc in config.LOCATIONS}
-        usage_count = {loc: 0 for loc in config.LOCATIONS}
         belief = {loc: 1.0 / len(config.LOCATIONS) for loc in config.LOCATIONS}
         return cls(
             game_id=str(uuid.uuid4())[:8],
@@ -88,8 +103,7 @@ class GameState:
             max_turns=max_turns,
             horcrux_locations=horcrux_locations,
             destroyed=destroyed,
-            cooldowns=cooldowns,
-            usage_count=usage_count,
+            required_kills=config.required_kills(max_turns, len(horcruxes)),
             belief=belief,
         )
 
@@ -97,6 +111,41 @@ class GameState:
 
     def remaining_horcruxes(self) -> List[str]:
         return [h for h, dead in self.destroyed.items() if not dead]
+
+    def begin_turn(self) -> None:
+        """Start-of-turn housekeeping: expire curses, reset budgets, tick cooldowns."""
+        self.curses = {loc: exp for loc, exp in self.curses.items() if exp > self.turn}
+        self.harry_budget = config.HARRY_ACTION_BUDGET
+        self.voldemort_budget = (
+            config.VOLDEMORT_ACTION_BUDGET_EVEN if self.turn % 2 == 0 else config.VOLDEMORT_ACTION_BUDGET_ODD
+        )
+        self.invalid_this_turn = {}
+        for cds in (self.harry_cooldowns, self.voldemort_cooldowns):
+            for tool in list(cds):
+                cds[tool] -= 1
+                if cds[tool] <= 0:
+                    del cds[tool]
+
+    def end_harry_phase(self) -> None:
+        """Protections only shield against the Harry phase that follows them."""
+        self.protected = []
+
+    def live_count(self, location: str) -> int:
+        return len(self.horcruxes_at(location))
+
+    def active_decoys(self) -> int:
+        return sum(self.decoys.values())
+
+    def kills(self) -> int:
+        return sum(1 for dead in self.destroyed.values() if dead)
+
+    def kills_needed(self) -> int:
+        """Destroys still required for Harry to win (0 once the goal is met)."""
+        target = self.required_kills or len(self.destroyed)
+        return max(0, target - self.kills())
+
+    def goal_met(self) -> bool:
+        return self.kills_needed() == 0
 
     def is_over(self) -> bool:
         return self.status != "in_progress"

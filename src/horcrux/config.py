@@ -91,13 +91,40 @@ HORCRUX_NAMES = [
     "Harry's Scar Fragment",
 ]
 
-HARRY_ACTIONS = ["search", "attack", "use_ally", "investigate", "fortify", "retreat"]
-VOLDEMORT_ACTIONS = ["relocate", "plant_decoy", "corrupt_belief", "reinforce", "wait"]
+HARRY_ACTIONS = ["search", "destroy", "dumbledore", "hermione", "ron", "neville"]
+VOLDEMORT_ACTIONS = ["relocate", "protect", "deploy_decoy", "snape", "bellatrix", "draco", "lucius"]
 
 DEFAULT_MAX_TURNS = 8
-DEFAULT_ALLY_CHARGES = 3
-COOLDOWN_TURNS_AFTER_ACTION = 2
-MAX_USES_PER_LOCATION = 3
+# Range of the "Max turns" slider.
+MIN_TURNS = 7        # one turn per Horcrux at the very least
+MAX_TURNS_LIMIT = 40
+
+
+def required_kills(max_turns: int, total: int = len(HORCRUX_NAMES)) -> int:
+    """Horcruxes Harry must destroy to win: all of them, whatever the turn count."""
+    return total
+
+# ---------------------------------------------------------------------------
+# Game rules (ported from the harryvoldemort_demo_aieng_fin GameConfig)
+# ---------------------------------------------------------------------------
+MAX_HORCRUXES_PER_LOCATION = 2
+HARRY_ACTION_BUDGET = 2                 # actions per turn
+VOLDEMORT_ACTION_BUDGET_EVEN = 2        # actions on even-numbered turns
+VOLDEMORT_ACTION_BUDGET_ODD = 1         # actions on odd-numbered turns
+MAX_ACTIVE_DECOYS = 2
+MAX_TOTAL_DECOYS = 8
+MAX_ACTIVE_CURSES = 2
+CURSE_DURATION_TURNS = 3
+MAX_TOTAL_RELOCATIONS = 4
+MAX_PROTECTS = 3                        # per game; without a cap Voldemort can shield a found Horcrux forever
+DECOY_DETECTION_PROBABILITY = 0.4
+VOLDEMORT_TOOL_USAGE_LIMIT = 2          # per game, for snape/bellatrix/draco/lucius
+MAX_INVALID_ACTIONS_PER_TURN = 2        # after this many invalid calls the rest of the turn is forfeited
+
+# Turns a tool stays unavailable after use (decremented at the start of every turn).
+HARRY_TOOL_COOLDOWNS = {"dumbledore": 3, "hermione": 1, "ron": 3, "neville": 3}
+VOLDEMORT_TOOL_COOLDOWNS = {"snape": 4, "bellatrix": 3, "draco": 3, "lucius": 4}
+HARRY_FREE_TOOLS = {"ron", "neville"}   # don't consume the action budget
 
 # ---------------------------------------------------------------------------
 # Optimization pattern flags -- map 1:1 to the blog's "optimization ladder"
@@ -113,7 +140,7 @@ class PatternFlags:
     constraint_pruning: bool = False      # blog Fix 1
     selective_context: bool = False       # Pattern 2
     belief_map: bool = False              # blog Fix 2 (+ Pattern 3 scratchpad)
-    heuristic_voldemort: bool = False     # blog Fix 3
+    heuristic_voldemort: bool = False     # blog Fix 3: rule-based Voldemort; off = LLM Voldemort
     token_aware_prompt: bool = False      # Pattern 4
     prompt_caching: bool = False          # Pattern 5
     guardrails: bool = False              # Pattern 6
@@ -152,22 +179,22 @@ class PatternFlags:
 PATTERN_DESCRIPTIONS = {
     "tiered_routing": "Tiered Model Routing -- route intent/formatting to Nova Lite, "
     "keep Sonnet only for genuinely strategic turns.",
-    "constraint_pruning": "Constraint Pruning -- compute valid actions in code (free) "
-    "before the LLM ever sees the action space.",
+    "constraint_pruning": "Constraint Pruning -- compute the legal actions in code (free) "
+    "and hand them to the LLM, instead of making it reason out the rules.",
     "selective_context": "Selective Context Passing -- send a sliding window of recent "
     "turns instead of the full conversation history.",
     "belief_map": "Bayesian Belief Map + Shared Scratchpad -- state and probabilities "
     "live in DynamoDB, not replayed as narrative text.",
-    "heuristic_voldemort": "Heuristic Decision Trees -- obvious Voldemort moves are "
-    "decided by if/then rules, zero LLM cost.",
+    "heuristic_voldemort": "Heuristic Decision Trees -- Voldemort plays by if/then rules "
+    "(zero LLM cost) whenever a rule applies; unticked, Voldemort is always an LLM.",
     "token_aware_prompt": "Token-Aware Prompting -- compact structured system prompts "
     "instead of prose paragraphs.",
     "prompt_caching": "Bedrock Prompt Caching -- cache the static system-prompt prefix "
     "so repeat turns re-read it at a 90% discount.",
-    "guardrails": "Kill Switches & Guardrails -- turn/token/retry caps and loop "
-    "detection so runaway turns can't blow the budget.",
+    "guardrails": "Kill Switches & Guardrails -- per-call token caps and a session "
+    "cost ceiling so a runaway game can't blow the budget.",
     "semantic_compression": "Semantic Compression -- progressively summarize older "
     "turns instead of keeping them verbatim.",
-    "dynamic_tool_injection": "Dynamic Tool Injection -- classify intent first, only "
-    "attach the 1-2 relevant tools instead of the full toolbox.",
+    "dynamic_tool_injection": "Dynamic Tool Injection -- only attach the tools that are "
+    "legal this turn (off cooldown, budget left) instead of the full toolbox.",
 }
