@@ -1,4 +1,5 @@
 import type {
+  ActivityEvent,
   AwsStatus,
   DashboardRun,
   DoneEvent,
@@ -40,6 +41,7 @@ export interface RunGameArgs {
 
 export interface RunGameHandlers {
   onTurn: (turn: TurnEvent) => void;
+  onActivity?: (event: ActivityEvent) => void;
   onDone: (done: DoneEvent) => void;
   onError: (message: string) => void;
 }
@@ -85,6 +87,7 @@ export async function runGame(
     if (!dataStr) return;
     const data = JSON.parse(dataStr);
     if (event === "turn") handlers.onTurn(data as TurnEvent);
+    else if (event === "activity") handlers.onActivity?.(data as ActivityEvent);
     else if (event === "done") handlers.onDone(data as DoneEvent);
     else if (event === "error") handlers.onError(data.message ?? "unknown error");
   };

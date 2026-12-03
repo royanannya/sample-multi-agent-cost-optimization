@@ -10,6 +10,8 @@ from typing import Any, Dict, List
 import pandas as pd
 import plotly.graph_objects as go
 
+from horcrux import config
+
 
 def calls_dataframe(calls: List[dict]) -> pd.DataFrame:
     if not calls:
@@ -96,7 +98,7 @@ def runs_trend_chart(runs: List[dict]) -> go.Figure:
 def spectator_board_df(state) -> pd.DataFrame:
     """God's-eye view of the board for spectators -- the agents never see
     this; it's built purely from live GameState (real Horcrux positions,
-    decoys, destroyed flags, cooldowns), not from any LLM output.
+    decoys, protections, curses, destroyed flags), not from any LLM output.
 
     `state` is a horcrux.game_state.GameState instance.
     """
@@ -122,9 +124,11 @@ def spectator_board_df(state) -> pd.DataFrame:
         if dead_here:
             markers.append(f"💥 x{len(dead_here)}")
         if state.decoys.get(loc):
-            markers.append("🎭 decoy")
-        if state.cooldowns.get(loc, 0) > 0:
-            markers.append(f"❄️ cd{int(state.cooldowns[loc])}")
+            markers.append(f"🎭 decoy x{state.decoys[loc]}")
+        if loc in state.protected:
+            markers.append("🛡 protected")
+        if loc in state.curses:
+            markers.append(f"☠ cursed (until t{state.curses[loc]})")
         if loc in harry_here:
             markers.append("🔦 Harry here")
         rows.append(
@@ -140,7 +144,7 @@ def spectator_board_df(state) -> pd.DataFrame:
 def _ordered_locations(state) -> list:
     # stable, readable order: locations that currently hold a live Horcrux
     # first, then the rest alphabetically.
-    all_locs = sorted(set(state.horcrux_locations.values()) | set(state.cooldowns.keys()))
+    all_locs = sorted(config.LOCATIONS)
     with_horcrux = [
         loc
         for loc in all_locs

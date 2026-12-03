@@ -10,7 +10,7 @@ straight from `result.metrics.accumulated_usage`.
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional
+from typing import Callable, Dict, List, Optional
 
 from strands import Agent
 from strands.models import BedrockModel
@@ -23,10 +23,32 @@ from .game_state import GameState
 from .tools import (
     build_harry_tools,
     build_voldemort_tools,
+    recent_positive_locations,
     select_relevant_harry_tools,
 )
 
 ProgressCallback = Optional[Callable[[dict], None]]
+ActivityCallback = Optional[Callable[[dict], None]]
+
+
+def _emit(cb: ActivityCallback, agent: str, kind: str, label: str, **extra) -> None:
+    """Send a live activity event (thinking, tool call, ...) to the UI, if listening."""
+    if cb:
+        cb({"agent": agent, "kind": kind, "label": label, **extra})
+
+
+def _tool_watcher(cb: ActivityCallback, agent: str):
+    """Strands callback_handler that reports each tool call once, as it starts."""
+    seen: set = set()
+
+    def handler(**kwargs) -> None:
+        tool = kwargs.get("current_tool_use") or {}
+        tid, name = tool.get("toolUseId"), tool.get("name")
+        if tid and name and tid not in seen:
+            seen.add(tid)
+            _emit(cb, agent, "tool", name)
+
+    return handler
 
 
 def _bedrock_model(model_id: str, cache_prompt: bool, max_tokens: Optional[int] = None) -> BedrockModel:
@@ -77,9 +99,14 @@ def _narrative_history_block(state: GameState, agent_name: str) -> str:
     return "Full history so far -- " + "; ".join(lines)
 
 
-def harry_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) -> dict:
+def harry_turn(
+    state: GameState,
+    belief: BeliefMap,
+    patterns: PatternFlags,
+    activity_cb: ActivityCallback = None,
+) -> dict:
     verbose_tools = not patterns.token_aware_prompt
-    all_tools, result_box = build_harry_tools(state, belief, verbose=verbose_tools)
+    all_tools, result_box = build_harry_tools(state, belief, verbose=verbose_tools, activity_cb=activity_cb)
     tools = (
         select_relevant_harry_tools(state, belief, all_tools)
         if patterns.dynamic_tool_injection
@@ -89,7 +116,8 @@ def harry_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) -> d
     valid_actions = constraints.valid_actions_for_harry(state) if patterns.constraint_pruning else None
 
     if patterns.belief_map:
-        context_block = belief.to_prompt_summary()
+        leads = recent_positive_locations(state)
+        context_block = belief.to_prompt_summary() + (f"; protected_positive_at: {', '.join(leads)}" if leads else "")
     elif patterns.selective_context or patterns.semantic_compression:
         context_block = build_context_block(
             state.signals, use_compression=patterns.semantic_compression, use_window=patterns.selective_context
@@ -101,6 +129,7 @@ def harry_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) -> d
 
     decision_type = "strategic"
     if patterns.tiered_routing:
+        _emit(activity_cb, "harry", "routing", "Classifying intent", model_id=config.MODEL_NOVA_LITE)
         intent, usage, latency = _classify_intent(belief, patterns.prompt_caching)
         calls_made.append(("intent", config.MODEL_NOVA_LITE, True, usage, latency))
         decision_type = "strategic" if intent == "ENGAGE" else "tactical"
@@ -110,12 +139,22 @@ def harry_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) -> d
     model = _bedrock_model(model_id, cache_prompt=patterns.prompt_caching, max_tokens=max_tokens)
 
     system_prompt = prompts.harry_system_prompt(patterns.token_aware_prompt)
-    turn_prompt = prompts.harry_turn_prompt(context_block, valid_actions, state.turn, state.remaining_horcruxes())
+    turn_prompt = prompts.harry_turn_prompt(
+        context_block, valid_actions, state.turn, state.remaining_horcruxes(), state.kills_needed(),
+        budget=state.harry_budget, cooldowns=state.harry_cooldowns,
+    )
 
     use_replay = not (patterns.belief_map or patterns.selective_context or patterns.semantic_compression)
     messages_in = state.harry_history if use_replay else []
 
-    agent = Agent(model=model, tools=tools, system_prompt=system_prompt, messages=list(messages_in))
+    agent = Agent(
+        model=model,
+        tools=tools,
+        system_prompt=system_prompt,
+        messages=list(messages_in),
+        callback_handler=_tool_watcher(activity_cb, "harry") if activity_cb else None,
+    )
+    _emit(activity_cb, "harry", "thinking", "Thinking", model_id=model_id)
     t0 = time.perf_counter()
     result = agent(turn_prompt)
     latency_ms = (time.perf_counter() - t0) * 1000
@@ -144,17 +183,17 @@ def harry_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) -> d
     return {"agent": "harry", "action": result_box.get("action"), "narration": str(result).strip(), "calls": calls_made}
 
 
-def voldemort_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) -> dict:
+def voldemort_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags, activity_cb: ActivityCallback = None) -> dict:
     verbose_tools = not patterns.token_aware_prompt
-    all_tools, result_box = build_voldemort_tools(state, belief, verbose=verbose_tools)
+    all_tools, result_box = build_voldemort_tools(state, belief, verbose=verbose_tools, activity_cb=activity_cb)
 
     calls_made = []
-    action = None
-
     if patterns.heuristic_voldemort:
-        action = heuristics.voldemort_decide(state, belief)
-        if action is not None:
-            _execute_voldemort_heuristic(state, belief, action)
+        plan = heuristics.voldemort_decide(state, belief)
+        if plan is not None:
+            by_name = {t.tool_name: t for t in all_tools}
+            for step in plan:
+                by_name[step["tool"]](**step["args"])
             metrics_store.record_call(
                 game_id=state.game_id,
                 turn=state.turn,
@@ -169,7 +208,8 @@ def voldemort_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) 
                 latency_ms=0.0,
                 patterns=patterns.as_dict(),
             )
-            return {"agent": "voldemort", "action": action, "narration": f"(heuristic: {action.get('reason')})", "calls": []}
+            reasons = ", ".join(dict.fromkeys(step["reason"] for step in plan))
+            return {"agent": "voldemort", "action": result_box.get("action"), "narration": f"(heuristic: {reasons})", "calls": []}
 
     if patterns.belief_map:
         context_block = belief.to_prompt_summary()
@@ -185,12 +225,22 @@ def voldemort_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) 
     model = _bedrock_model(model_id, cache_prompt=patterns.prompt_caching, max_tokens=1024 if patterns.guardrails else 4096)
 
     system_prompt = prompts.voldemort_system_prompt(patterns.token_aware_prompt)
-    turn_prompt = prompts.voldemort_turn_prompt(context_block, state.turn, state.remaining_horcruxes())
+    turn_prompt = prompts.voldemort_turn_prompt(
+        context_block, state.turn, state.remaining_horcruxes(), state.kills_needed(),
+        board=_voldemort_board(state),
+    )
 
     use_replay = not (patterns.belief_map or patterns.selective_context or patterns.semantic_compression)
     messages_in = state.voldemort_history if use_replay else []
 
-    agent = Agent(model=model, tools=all_tools, system_prompt=system_prompt, messages=list(messages_in))
+    agent = Agent(
+        model=model,
+        tools=all_tools,
+        system_prompt=system_prompt,
+        messages=list(messages_in),
+        callback_handler=_tool_watcher(activity_cb, "voldemort") if activity_cb else None,
+    )
+    _emit(activity_cb, "voldemort", "thinking", "Thinking", model_id=model_id)
     t0 = time.perf_counter()
     result = agent(turn_prompt)
     latency_ms = (time.perf_counter() - t0) * 1000
@@ -219,20 +269,25 @@ def voldemort_turn(state: GameState, belief: BeliefMap, patterns: PatternFlags) 
     return {"agent": "voldemort", "action": result_box.get("action"), "narration": str(result).strip(), "calls": calls_made}
 
 
-def _execute_voldemort_heuristic(state: GameState, belief: BeliefMap, action: dict) -> None:
-    act = action["action"]
-    if act == "relocate":
-        horcrux = action["horcrux"]
-        targets = constraints.valid_relocation_targets(state, horcrux)
-        if targets:
-            state.horcrux_locations[horcrux] = targets[0]
-        state.log.append({"turn": state.turn, "actor": "voldemort", "action": "relocate", "target": horcrux, "detail": action["reason"]})
-    elif act == "plant_decoy":
-        loc = action["location"]
-        state.decoys[loc] = True
-        state.log.append({"turn": state.turn, "actor": "voldemort", "action": "plant_decoy", "target": loc, "detail": action["reason"]})
-    elif act == "wait":
-        state.log.append({"turn": state.turn, "actor": "voldemort", "action": "wait", "target": None, "detail": action["reason"]})
+def _voldemort_board(state: GameState) -> str:
+    """What Voldemort knows that Harry doesn't: his own pieces and remaining resources."""
+    spots: Dict[str, List[str]] = {}
+    for h in state.remaining_horcruxes():
+        loc = state.horcrux_locations[h]
+        spots.setdefault(loc, []).append(h + (" (moved)" if h in state.relocated else ""))
+    horcruxes = "; ".join(f"{loc}: {', '.join(hs)}" for loc, hs in spots.items())
+    usage = ", ".join(
+        f"{t} {state.voldemort_tool_usage.get(t, 0)}/{config.VOLDEMORT_TOOL_USAGE_LIMIT}"
+        + (f" cd{state.voldemort_cooldowns[t]}" if state.voldemort_cooldowns.get(t) else "")
+        for t in config.VOLDEMORT_TOOL_COOLDOWNS
+    )
+    return (
+        f"actions_left={state.voldemort_budget}; horcruxes=[{horcruxes}]; "
+        f"decoys={dict(state.decoys) or 'none'} ({state.total_decoys_deployed}/{config.MAX_TOTAL_DECOYS} used); "
+        f"curses={dict(state.curses) or 'none'}; relocations={state.total_relocations}/{config.MAX_TOTAL_RELOCATIONS}; "
+        f"protects={state.total_protects}/{config.MAX_PROTECTS}; "
+        f"followers: {usage}"
+    )
 
 
 def run_game(
@@ -241,8 +296,20 @@ def run_game(
     max_turns: int = config.DEFAULT_MAX_TURNS,
     seed: Optional[int] = None,
     progress_cb: ProgressCallback = None,
+    activity_cb: ActivityCallback = None,
 ) -> dict:
     state = GameState.new_game(mode_label=mode_label, max_turns=max_turns, seed=seed)
+    return _play_game(state, mode_label, patterns, max_turns, progress_cb, activity_cb)
+
+
+def _play_game(
+    state: GameState,
+    mode_label: str,
+    patterns: PatternFlags,
+    max_turns: int,
+    progress_cb: ProgressCallback,
+    activity_cb: ActivityCallback,
+) -> dict:
     belief = BeliefMap.uniform(list(state.belief.keys()))
     gcfg = guardrails.GuardrailConfig()
     turns_log = []
@@ -250,12 +317,17 @@ def run_game(
 
     for turn in range(1, max_turns + 1):
         state.turn = turn
-        if not state.remaining_horcruxes():
+        state.begin_turn()
+        if turn > 1:
+            belief.drift()
+        if state.goal_met():
             state.status = "harry_won"
             break
 
-        harry_result = harry_turn(state, belief, patterns)
-        if not state.remaining_horcruxes():
+        harry_result = harry_turn(state, belief, patterns, activity_cb)
+
+        state.end_harry_phase()
+        if state.goal_met():
             state.status = "harry_won"
             state.belief = belief.as_dict()
             state.save()
@@ -264,7 +336,7 @@ def run_game(
                 progress_cb({"turn": turn, "harry": harry_result, "voldemort": None, "state": state})
             break
 
-        voldemort_result = voldemort_turn(state, belief, patterns)
+        voldemort_result = voldemort_turn(state, belief, patterns, activity_cb)
         turns_log.append({"turn": turn, "harry": harry_result, "voldemort": voldemort_result})
         state.belief = belief.as_dict()
 
@@ -277,9 +349,6 @@ def run_game(
             try:
                 guardrails.check_cost_ceiling(gcfg, turn_cost_running)
                 guardrails.check_turn_limit(gcfg, state)
-                harry_actions = [l["action"] for l in state.log if l["actor"] == "harry"]
-                if guardrails.detect_loop(harry_actions, gcfg.loop_window):
-                    raise guardrails.GuardrailTripped("loop detected in Harry's action sequence")
             except guardrails.GuardrailTripped as exc:
                 state.status = "aborted"
                 state.abort_reason = str(exc)
@@ -288,7 +357,7 @@ def run_game(
 
         state.save()
 
-        if not state.remaining_horcruxes():
+        if state.goal_met():
             state.status = "harry_won"
             break
 

@@ -41,8 +41,11 @@ number is still a real Bedrock `usage` block -- nothing is estimated.
   Claude Haiku 4.5 (tactical decisions), Amazon Nova Lite (intent
   classification), via cross-region inference profiles.
 * **Strands SDK** -- `Agent` + `@tool` for Harry's and Voldemort's actions
-  (`search`, `attack`, `use_ally`, `investigate`, `fortify`, `retreat` /
-  `relocate`, `plant_decoy`, `corrupt_belief`, `reinforce`, `wait`).
+  (`search`, `destroy`, `dumbledore`, `hermione`, `ron`, `neville` /
+  `relocate`, `protect`,
+  `deploy_decoy`, `snape`, `bellatrix`, `draco`, `lucius`). Rules: Harry has
+  2 actions a turn, Voldemort 2 on even turns and 1 on odd; limits and
+  cooldowns live in `src/horcrux/config.py`.
 * **DynamoDB** -- `horcrux_game_state`, `horcrux_token_metrics`,
   `horcrux_runs` (pay-per-request, no idle cost).
 * **Lambda** -- `horcrux.lambda_handler.handler`, deployable via the SAM
@@ -133,7 +136,7 @@ AWS resources. Review `infra/template.yaml` before running it.
 make test
 ```
 
-Covers the pure-logic modules (belief map, constraint pruning, heuristics,
+Covers the pure-logic modules (belief map, constraint pruning, game rules,
 guardrails, pricing math) -- no AWS calls, runs offline.
 
 ## Project layout
@@ -146,7 +149,7 @@ src/horcrux/
   constraints.py      valid-action pruning (blog Fix 1)
   heuristics.py        Voldemort's rule-based decision tree (blog Fix 3)
   compression.py       sliding window + progressive summarization
-  guardrails.py         kill switches / loop detection (Pattern 6)
+  guardrails.py         kill switches / cost ceiling (Pattern 6)
   model_router.py        tiered model routing (Pattern 1)
   prompts.py               naive vs. token-aware system prompts (Pattern 4)
   tools.py                  Strands @tool functions for both agents

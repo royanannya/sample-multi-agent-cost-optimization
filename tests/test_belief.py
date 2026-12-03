@@ -34,6 +34,15 @@ def test_entropy_decreases_as_belief_concentrates():
     assert e1 < e0
 
 
+def test_drift_moves_toward_uniform_and_keeps_sum():
+    b = BeliefMap.uniform(["A", "B", "C", "D"])
+    b.update_on_signal("A", "negative")
+    low = b.beliefs["A"]
+    b.drift(0.1)
+    assert b.beliefs["A"] > low
+    assert abs(sum(b.beliefs.values()) - 1.0) < 1e-9
+
+
 def test_prompt_summary_is_short():
     b = BeliefMap.uniform(["A", "B", "C"])
     summary = b.to_prompt_summary()

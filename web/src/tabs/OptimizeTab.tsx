@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { fetchPatterns } from "../api";
 import { ComparisonChart } from "../charts";
 import CallsTable from "../components/CallsTable";
+import AgentActivity from "../components/AgentActivity";
 import LiveLog from "../components/LiveLog";
 import SpectatorBoard from "../components/SpectatorBoard";
 import SummaryMetrics from "../components/SummaryMetrics";
@@ -87,6 +88,7 @@ export default function OptimizeTab({ maxTurns, seed, naiveResult }: Props) {
       {(state.running || state.result) && (
         <>
           <div className="spacer" />
+          <AgentActivity activity={state.activity} running={state.running} />
           <SpectatorBoard rows={state.board} />
           <LiveLog turns={state.turns} />
         </>

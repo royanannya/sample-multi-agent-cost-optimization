@@ -20,17 +20,27 @@ def test_pruning_shrinks_action_space():
     assert len(pruned) < len(all_raw_actions())
 
 
-def test_cooldown_excludes_location():
+def test_tool_on_cooldown_is_not_offered():
     state = GameState.new_game("test", max_turns=5, seed=1)
-    loc = config.LOCATIONS[0]
-    state.cooldowns[loc] = 2
-    valid = valid_locations_for_harry(state)
-    assert loc not in valid
+    assert any(a["action"] == "dumbledore" for a in valid_actions_for_harry(state))
+    state.harry_cooldowns["dumbledore"] = 2
+    assert not any(a["action"] == "dumbledore" for a in valid_actions_for_harry(state))
 
 
-def test_exhausted_location_excluded():
+def test_every_location_stays_legal():
     state = GameState.new_game("test", max_turns=5, seed=1)
-    loc = config.LOCATIONS[1]
-    state.usage_count[loc] = config.MAX_USES_PER_LOCATION
-    valid = valid_locations_for_harry(state)
-    assert loc not in valid
+    state.turn = 3
+    state.signals.append({"turn": 2, "location": config.LOCATIONS[1], "signal": "negative", "actor": "harry"})
+    assert valid_locations_for_harry(state) == config.LOCATIONS
+
+
+def test_spent_budget_leaves_only_free_tools():
+    state = GameState.new_game("test", max_turns=5, seed=1)
+    state.harry_budget = 0
+    assert {a["action"] for a in valid_actions_for_harry(state)} == config.HARRY_FREE_TOOLS
+
+
+def test_pruning_does_not_leak_horcrux_positions():
+    state = GameState.new_game("test", max_turns=5, seed=1)
+    destroy_targets = {a["location"] for a in valid_actions_for_harry(state) if a["action"] == "destroy"}
+    assert destroy_targets == set(config.LOCATIONS)

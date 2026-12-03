@@ -23,9 +23,16 @@ def test_cost_ceiling_ok():
 def test_turn_limit_trips():
     cfg = GuardrailConfig(max_turns_per_conversation=5)
     state = GameState.new_game("test", max_turns=10, seed=1)
-    state.turn = 5
+    state.turn = 6
     with pytest.raises(GuardrailTripped):
         check_turn_limit(cfg, state)
+
+
+def test_default_turn_cap_never_cuts_a_full_game_short():
+    cfg = GuardrailConfig()
+    state = GameState.new_game("test", max_turns=40, seed=1)
+    state.turn = 40
+    check_turn_limit(cfg, state)  # should not raise
 
 
 def test_detect_loop_true_for_oscillation():

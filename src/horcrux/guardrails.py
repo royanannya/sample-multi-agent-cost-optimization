@@ -10,13 +10,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+from . import config
 from .game_state import GameState
 
 
 @dataclass
 class GuardrailConfig:
     max_tokens_per_turn: int = 4096
-    max_turns_per_conversation: int = 15
+    # A runaway guard, not a game rule: it must never cut a legitimate game short.
+    max_turns_per_conversation: int = config.MAX_TURNS_LIMIT
     cost_ceiling_per_session_usd: float = 0.50
     retry_limit: int = 2
     loop_window: int = 3  # detect A -> B -> A within this many recent actions
@@ -36,9 +38,9 @@ def check_turn_tokens(cfg: GuardrailConfig, tokens_this_turn: int) -> None:
 
 
 def check_turn_limit(cfg: GuardrailConfig, state: GameState) -> None:
-    if state.turn >= cfg.max_turns_per_conversation:
+    if state.turn > cfg.max_turns_per_conversation:
         raise GuardrailTripped(
-            f"turn {state.turn} >= max_turns_per_conversation={cfg.max_turns_per_conversation}"
+            f"turn {state.turn} > max_turns_per_conversation={cfg.max_turns_per_conversation}"
         )
 
 

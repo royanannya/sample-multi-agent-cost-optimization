@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Make the in-repo ``horcrux`` package importable (mirrors streamlit_app.py).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -60,7 +60,7 @@ app.add_middleware(
 
 
 def _ordered_locations(state: GameState) -> List[str]:
-    all_locs = sorted(set(state.horcrux_locations.values()) | set(state.cooldowns.keys()))
+    all_locs = sorted(config.LOCATIONS)
     with_horcrux = [
         loc
         for loc in all_locs
@@ -90,9 +90,11 @@ def _spectator_board(state: GameState) -> List[Dict[str, Any]]:
         if dead:
             markers.append(f"💥 x{len(dead)}")
         if state.decoys.get(loc):
-            markers.append("🎭 decoy")
-        if state.cooldowns.get(loc, 0) > 0:
-            markers.append(f"❄️ cd{int(state.cooldowns[loc])}")
+            markers.append(f"🎭 decoy x{state.decoys[loc]}")
+        if loc in state.protected:
+            markers.append("🛡 protected")
+        if loc in state.curses:
+            markers.append(f"☠ cursed (until t{state.curses[loc]})")
         if loc in harry_here:
             markers.append("🔦 Harry here")
         rows.append(
@@ -229,7 +231,7 @@ def runs(limit: int = 100) -> Dict[str, Any]:
 
 class RunRequest(BaseModel):
     mode_label: str = "naive"
-    max_turns: int = config.DEFAULT_MAX_TURNS
+    max_turns: int = Field(config.DEFAULT_MAX_TURNS, ge=config.MIN_TURNS, le=config.MAX_TURNS_LIMIT)
     seed: Optional[int] = None
     patterns: Dict[str, bool] = {}
 
@@ -254,8 +256,11 @@ def run(req: RunRequest) -> StreamingResponse:
     events: "queue.Queue[tuple[str, Dict[str, Any]]]" = queue.Queue()
     _DONE = object()
 
+    current_turn = {"n": 1}
+
     def progress_cb(update: dict) -> None:
         state: GameState = update["state"]
+        current_turn["n"] = update["turn"] + 1
         events.put(
             (
                 "turn",
@@ -277,6 +282,9 @@ def run(req: RunRequest) -> StreamingResponse:
             )
         )
 
+    def activity_cb(update: dict) -> None:
+        events.put(("activity", {"turn": current_turn["n"], **update}))
+
     result_holder: Dict[str, Any] = {}
 
     def worker() -> None:
@@ -288,6 +296,7 @@ def run(req: RunRequest) -> StreamingResponse:
                 max_turns=req.max_turns,
                 seed=req.seed,
                 progress_cb=progress_cb,
+                activity_cb=activity_cb,
             )
             result_holder["result"] = result
         except Exception as exc:  # noqa: BLE001

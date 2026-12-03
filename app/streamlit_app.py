@@ -89,7 +89,7 @@ with st.sidebar:
 
     st.divider()
     st.subheader("Game settings")
-    max_turns = st.slider("Max turns", min_value=3, max_value=20, value=config.DEFAULT_MAX_TURNS)
+    max_turns = st.slider("Max turns", min_value=config.MIN_TURNS, max_value=config.MAX_TURNS_LIMIT, value=config.DEFAULT_MAX_TURNS)
     def _reroll_seed():
         # Widget-bound session_state keys can only be changed via a
         # callback (which runs before the widget re-renders) -- assigning

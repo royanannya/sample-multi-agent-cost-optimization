@@ -74,6 +74,14 @@ export interface TurnEvent {
   status: string;
 }
 
+export interface ActivityEvent {
+  turn: number;
+  agent: "harry" | "voldemort";
+  kind: "routing" | "thinking" | "tool";
+  label: string;
+  location?: string | null;
+  model_id?: string;
+}
 export interface DoneEvent {
   game_id: string;
   status: string;

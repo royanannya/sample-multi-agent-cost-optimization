@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createTables, fetchAwsStatus } from "../api";
+import { HORCRUX_COUNT, MAX_TURNS_LIMIT, MIN_TURNS } from "../goal";
 import type { AwsStatus } from "../types";
 
 interface Props {
@@ -58,13 +59,16 @@ export default function Sidebar({ maxTurns, setMaxTurns, seed, setSeed }: Props)
       <input
         id="maxturns"
         type="range"
-        min={3}
-        max={20}
+        min={MIN_TURNS}
+        max={MAX_TURNS_LIMIT}
         value={maxTurns}
         onChange={(e) => setMaxTurns(Number(e.target.value))}
         style={{ width: "100%" }}
       />
 
+      <div className="caption">
+        Harry wins by destroying all {HORCRUX_COUNT} Horcruxes.
+      </div>
       <div className="spacer" />
       <label htmlFor="seed">Seed (same seed = same Horcrux layout)</label>
       <div className="row">
